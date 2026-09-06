@@ -1,6 +1,7 @@
 import React from 'react';
 import { RadialBarChart, RadialBar, PolarAngleAxis, ResponsiveContainer } from 'recharts';
 import { ChevronRight, CheckCircle, PlusCircle, Copy, Download, X } from 'lucide-react';
+import { generateAtsResumeHtml } from './AtsResumeRenderer';
 
 // --- Score Gauge ---
 interface ScoreGaugeProps {
@@ -147,9 +148,17 @@ export const ResumeModal: React.FC<ResumeModalProps> = ({ isOpen, onClose, markd
         </div>
         
         {/* Content Area */}
-        <div className="flex-grow p-0 md:p-6 overflow-y-auto bg-slate-50">
-          <div className="bg-white border-y md:border border-slate-200 p-4 sm:p-8 md:p-10 md:rounded-xl shadow-sm min-h-full font-mono text-xs sm:text-sm leading-relaxed text-slate-800 whitespace-pre-wrap max-w-4xl mx-auto">
-            {markdown || "Generating optimized resume..."}
+        <div className="flex-grow p-0 md:p-6 overflow-y-auto bg-slate-100 flex justify-center">
+          <div className="w-full max-w-4xl py-4">
+            {markdown ? (
+              <div className="ats-resume-sheet">
+                <div dangerouslySetInnerHTML={{ __html: generateAtsResumeHtml(markdown) }} />
+              </div>
+            ) : (
+              <div className="text-center py-12 text-slate-400">
+                Generating optimized resume...
+              </div>
+            )}
           </div>
         </div>
 

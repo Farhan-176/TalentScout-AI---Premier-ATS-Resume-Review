@@ -1,9 +1,8 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
 
-// Set the worker source for PDF.js to matching version
-// We use a specific URL that points to the worker script
-const WORKER_URL = 'https://aistudiocdn.com/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+// Set the worker source for PDF.js using a reliable CDN matching version
+const WORKER_URL = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
 pdfjsLib.GlobalWorkerOptions.workerSrc = WORKER_URL;
 
 export async function extractTextFromFile(file: File): Promise<string> {

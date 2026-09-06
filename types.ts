@@ -23,6 +23,20 @@ export interface SectionAnalysis {
   feedback: string;
 }
 
+export interface InterviewQuestion {
+  question: string;
+  category: string;
+  context: string;
+  sampleAnswerTips: string;
+}
+
+export interface SkillGapSuggestion {
+  skill: string;
+  category: 'Hard Skill' | 'Soft Skill' | 'Domain Knowledge';
+  suggestedBullet: string;
+  reasoning: string;
+}
+
 export interface AnalysisResult {
   overallScore: number;
   summary: string; // The "Senior HR" tone summary
@@ -46,6 +60,8 @@ export interface AnalysisResult {
   hardSkills: SkillMatch[];
   softSkills: SkillMatch[];
   optimizedResumeMarkdown: string;
+  interviewQuestions: InterviewQuestion[];
+  gapSuggestions: SkillGapSuggestion[];
 }
 
 // Default initial state for the result to avoid null checks everywhere
@@ -63,5 +79,7 @@ export const INITIAL_ANALYSIS: AnalysisResult = {
   coverLetter: "",
   hardSkills: [],
   softSkills: [],
-  optimizedResumeMarkdown: ""
+  optimizedResumeMarkdown: "",
+  interviewQuestions: [],
+  gapSuggestions: []
 };

@@ -1,13 +1,14 @@
 import { GoogleGenAI, Type, Schema } from "@google/genai";
 import { AnalysisResult } from "../types";
+import { extractSkillsDeterministically } from "../utils/nlpParser";
 
-const processEnvApiKey = process.env.API_KEY;
+const processEnvApiKey = process.env.API_KEY || process.env.GEMINI_API_KEY || (import.meta as any).env?.VITE_API_KEY || (import.meta as any).env?.GEMINI_API_KEY;
 
 if (!processEnvApiKey) {
   console.error("API_KEY is missing from environment variables.");
 }
 
-const ai = new GoogleGenAI({ apiKey: processEnvApiKey });
+const ai = new GoogleGenAI({ apiKey: processEnvApiKey || "" });
 
 const responseSchema: Schema = {
   type: Type.OBJECT,
@@ -108,12 +109,40 @@ const responseSchema: Schema = {
     optimizedResumeMarkdown: {
       type: Type.STRING,
       description: "The COMPLETE, FINAL, POLISHED RESUME in Markdown. It must be fully rewritten to be perfect."
+    },
+    interviewQuestions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          question: { type: Type.STRING, description: "A targeted behavioral or situational interview question." },
+          category: { type: Type.STRING, description: "Category (e.g. Leadership, Problem Solving, Technical Challenge, Adaptability, Conflict Resolution)." },
+          context: { type: Type.STRING, description: "Why this question is being asked based on the candidate's resume and job requirements." },
+          sampleAnswerTips: { type: Type.STRING, description: "Actionable tips for answering using the STAR method based on candidate experience." }
+        },
+        required: ["question", "category", "context", "sampleAnswerTips"]
+      },
+      description: "Generate 5 custom behavioral/situational interview questions tailored to candidate's background and target role."
+    },
+    gapSuggestions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          skill: { type: Type.STRING, description: "Missing skill or requirement from job description" },
+          category: { type: Type.STRING, enum: ["Hard Skill", "Soft Skill", "Domain Knowledge"] },
+          suggestedBullet: { type: Type.STRING, description: "A realistic, high-impact STAR resume bullet point demonstrating this skill" },
+          reasoning: { type: Type.STRING, description: "Why adding this bullet bridges a gap in the candidate's application" }
+        },
+        required: ["skill", "category", "suggestedBullet", "reasoning"]
+      },
+      description: "Identify 3-5 critical missing skills/requirements and generate ready-to-inject STAR resume bullet points."
     }
   },
   required: [
     "overallScore", "summary", "scores", "atsKeywords", "sectionAnalysis",
     "formattingIssues", "grammarIssues", "duplicateContent", "starRewrites", 
-    "professionalSummaryRewrite", "coverLetter", "hardSkills", "softSkills", "optimizedResumeMarkdown"
+    "professionalSummaryRewrite", "coverLetter", "hardSkills", "softSkills", "optimizedResumeMarkdown", "interviewQuestions", "gapSuggestions"
   ]
 };
 
@@ -123,8 +152,6 @@ export const analyzeResumeWithGemini = async (
   fileData?: { mimeType: string, data: string }
 ): Promise<AnalysisResult> => {
   try {
-    const model = "gemini-2.5-flash"; 
-    
     const systemPrompt = `
       You are an expert ATS Resume Writer and Career Strategist with 15+ years of experience converting LinkedIn profiles into job-winning resumes.
       
@@ -133,21 +160,50 @@ export const analyzeResumeWithGemini = async (
       1. Extract all relevant information from the LinkedIn profile
       2. Create a completely new, ATS-optimized resume tailored to the job description
       3. Analyze the match quality and provide improvement suggestions
+      4. Generate exactly 5 custom behavioral/situational interview questions based on the candidate's experience and target job requirements.
+      5. Identify critical skill gaps and generate 3-5 ready-to-inject STAR bullet points (gapSuggestions) for 1-click insertion.
+      
+      SKILL GAP INJECTION (gapSuggestions):
+      Identify key missing requirements between the resume and job description. Provide realistic, quantified STAR bullets that candidates can review and insert directly into their resume.
       
       CRITICAL RULES FOR RESUME GENERATION (optimizedResumeMarkdown):
-      1.  **BRAND NEW DOCUMENT**: Write a fresh, professional resume from scratch based on LinkedIn data
-      2.  **TARGET JOB ALIGNMENT**: Transform the profile to match the TARGET JOB, not their current title. If they're a "Social Media Manager" but want to be a "Web Developer", rewrite EVERYTHING to position them as a Web Developer.
-      3.  **PROFESSIONAL SUMMARY REWRITE**: Create a new professional summary that positions the candidate for the TARGET ROLE, not their current role. Use job description keywords.
-      4.  **ATS OPTIMIZATION**: Use simple, clean formatting with standard section headers
-      5.  **KEYWORD RICH**: Naturally incorporate keywords from the job description throughout
-      6.  **QUANTIFY EVERYTHING**: Add metrics and numbers to all achievements (estimate if needed based on role/industry norms)
-      7.  **STAR METHOD**: Write all experience bullets using Situation-Task-Action-Result format
-      8.  **REFRAME EXPERIENCE**: Rewrite past job responsibilities to highlight transferable skills relevant to the target job
-      9.  **STANDARD SECTIONS**: Include: Header (Name, Contact), Professional Summary, Work Experience, Education, Skills, Certifications (if any)
-      10. **NO PLACEHOLDERS**: Complete, ready-to-use resume - make intelligent decisions when info is missing
-      11. **SINGLE COLUMN**: No tables, columns, headers/footers, or graphics - pure ATS-friendly text
-      12. **ACTIVE VOICE**: All bullets start with strong action verbs in past tense (except current role)
-      13. **TAILORED**: Emphasize experiences and skills most relevant to the target job - de-emphasize or remove irrelevant content
+      1.  **STANDARD SINGLE-COLUMN ATS FORMAT (MANDATORY)**:
+          Format the Markdown precisely as follows:
+          
+          # [FULL NAME IN UPPERCASE]
+          [Phone Number] | [Email Address] | [Location, Country]
+          [LinkedIn URL] | [Portfolio / GitHub URL]
+          
+          ## EDUCATION
+          **[University / College Name]** | [START DATE - END DATE, e.g. OCT 2022 - JUN 2026]
+          [Degree & Major, e.g. Bachelor of Science in Computer Science] | [CGPA / Grade, e.g. CGPA: 3.02 / 4.00]
+          
+          ## WORK EXPERIENCE
+          **[Company Name] - [Role Title]** | [START DATE - END DATE, e.g. DEC 2025 - FEB 2026]
+          - [Action Verb] [Task/Context] using [Technologies/Methods], resulting in [Quantified Impact/Metric].
+          - [Action Verb] [Task/Context] with [Key Skills], delivering [Measurable Outcome].
+          
+          ## PROJECTS
+          **[Project Title]: [Brief Subtitle / Tech Stack]**
+          - [Action Verb] Pioneered/Engineered [Architecture/System] using [Specific Tools/Frameworks] to achieve [Quantified Result].
+          - [Action Verb] Implemented [Key Features], optimizing performance by [X%].
+          
+          ## CERTIFICATIONS
+          [Certification Name or Hackathon Honor] | [ISSUING ORG, e.g. GOOGLE, META, AWS]
+          [Certification Name 2] | [ISSUING ORG]
+          
+          ## TECHNICAL & SOFT SKILLS
+          - **Frontend:** [React.js, Next.js, TypeScript, Tailwind CSS, etc.]
+          - **Backend & Database:** [Node.js, Express.js, PostgreSQL, MongoDB, REST APIs, etc.]
+          - **AI & Data:** [Generative AI, LLMs, Python, PyTorch, Prompt Engineering, etc.]
+          - **Tools & Deployment:** [Git, GitHub, Docker, CI/CD, Cloud Deployment, etc.]
+          - **Soft Skills:** [Technical Leadership, Cross-functional Collaboration, Problem-Solving, etc.]
+          
+      2.  **TARGET JOB ALIGNMENT**: Transform the profile to match the TARGET JOB description. Reframe previous responsibilities and highlight transferable skills.
+      3.  **QUANTIFY EVERYTHING**: Every project and work experience bullet MUST feature concrete numbers, metrics, or percentages (e.g. 95% accuracy, 40% latency reduction, top 5% of teams).
+      4.  **STAR METHOD**: Write every experience and project bullet using the Situation-Task-Action-Result structure with strong active verbs (Engineered, Pioneered, Developed, Orchestrated, Designed).
+      5.  **CLEAN ATS COMPATIBILITY**: Single column only, no HTML tables, standard bullet characters (- or •), no icons or decorative graphics.
+      6.  **NO PLACEHOLDERS**: Generate a complete, polished, ready-to-submit resume. Infer missing dates or standard degree structures intelligently from LinkedIn data.
       
       LINKEDIN DATA EXTRACTION:
       - Parse the LinkedIn profile to extract: current & past positions, education, skills, certifications, accomplishments
@@ -197,21 +253,105 @@ export const analyzeResumeWithGemini = async (
       });
     }
 
-    const response = await ai.models.generateContent({
-      model: model,
-      contents: [{ role: 'user', parts: parts }],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: responseSchema,
-        temperature: 0, // Set to 0 for maximum determinism
-        seed: 42, // Fixed seed to ensure consistent results across multiple runs
+    // Models to try in order (including Gemini 2.5 models)
+    const modelsToTry = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-2.0-flash-lite"];
+    let responseText: string | undefined;
+    let lastError: any;
+
+    // Helper: wait for ms milliseconds
+    const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+    // Helper: extract retryDelay seconds from 429 error message
+    const getRetryDelay = (err: any): number => {
+      try {
+        const msg = err?.message || err?.toString() || "";
+        const match = msg.match(/retryDelay.*?(\d+)/);
+        if (match) return Math.min(parseInt(match[1], 10), 60);
+      } catch {}
+      return 15; // default 15 seconds
+    };
+
+    for (const targetModel of modelsToTry) {
+      const MAX_RETRIES = 3;
+      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        try {
+          console.log(`Attempting analysis with model: ${targetModel} (attempt ${attempt}/${MAX_RETRIES})`);
+          const response = await ai.models.generateContent({
+            model: targetModel,
+            contents: [{ role: 'user', parts: parts }],
+            config: {
+              responseMimeType: "application/json",
+              responseSchema: responseSchema,
+              temperature: 0,
+              seed: 42,
+            }
+          });
+
+          if (response.text) {
+            responseText = response.text;
+            break; // Successfully received response
+          }
+        } catch (err: any) {
+          console.warn(`Model ${targetModel} attempt ${attempt} failed:`, err);
+          lastError = err;
+
+          // If it's a 429 rate limit error, wait and retry
+          const errMsg = err?.message || err?.toString() || "";
+          const is429 = errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("quota");
+          
+          if (is429 && attempt < MAX_RETRIES) {
+            const waitSec = getRetryDelay(err);
+            console.log(`Rate limited. Waiting ${waitSec} seconds before retry...`);
+            await delay(waitSec * 1000);
+            continue;
+          }
+          
+          // If it's a 404 (model not found), skip to next model immediately
+          if (errMsg.includes("404") || errMsg.includes("NOT_FOUND")) {
+            break;
+          }
+        }
       }
-    });
+      if (responseText) break; // Got a successful response, stop trying models
+    }
 
-    const text = response.text;
-    if (!text) throw new Error("No response from Gemini");
+    if (!responseText) {
+      throw lastError || new Error("All Gemini models failed to generate content. Your API key may have exhausted its daily free-tier quota. Please generate a new API key at https://aistudio.google.com/apikey or wait until tomorrow for the quota to reset.");
+    }
 
-    return JSON.parse(text) as AnalysisResult;
+    const parsedResult = JSON.parse(responseText) as AnalysisResult;
+
+    // --- Phase 2: Hybrid NLP Integration ---
+    // Extract skills deterministically from generated resume + input text
+    const deterministicSkills = extractSkillsDeterministically(
+      (parsedResult.optimizedResumeMarkdown || "") + "\n" + resumeText,
+      jobDescription
+    );
+
+    // Merge deterministic skills if LLM output was incomplete
+    if (deterministicSkills.hardSkills.length > 0) {
+      const mergedHardSkillsMap = new Map<string, { skill: string; found: boolean; importance: 'High' | 'Medium' | 'Low' }>();
+      parsedResult.hardSkills.forEach((s) => mergedHardSkillsMap.set(s.skill.toLowerCase(), s));
+      deterministicSkills.hardSkills.forEach((s) => {
+        if (!mergedHardSkillsMap.has(s.skill.toLowerCase())) {
+          mergedHardSkillsMap.set(s.skill.toLowerCase(), s);
+        }
+      });
+      parsedResult.hardSkills = Array.from(mergedHardSkillsMap.values());
+    }
+
+    if (deterministicSkills.softSkills.length > 0) {
+      const mergedSoftSkillsMap = new Map<string, { skill: string; found: boolean; importance: 'High' | 'Medium' | 'Low' }>();
+      parsedResult.softSkills.forEach((s) => mergedSoftSkillsMap.set(s.skill.toLowerCase(), s));
+      deterministicSkills.softSkills.forEach((s) => {
+        if (!mergedSoftSkillsMap.has(s.skill.toLowerCase())) {
+          mergedSoftSkillsMap.set(s.skill.toLowerCase(), s);
+        }
+      });
+      parsedResult.softSkills = Array.from(mergedSoftSkillsMap.values());
+    }
+
+    return parsedResult;
 
   } catch (error) {
     console.error("Analysis Failed:", error);
